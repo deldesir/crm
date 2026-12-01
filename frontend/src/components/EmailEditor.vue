@@ -140,7 +140,7 @@
           </AttachmentItem>
         </div>
         <div
-          class="flex justify-between gap-2 overflow-hidden border-t px-4 py-2.5"
+          class="flex justify-between gap-2 overflow-hidden border-t px-4 py-2.5 max-sm:flex-col"
         >
           <div class="flex gap-1 items-center overflow-x-auto">
             <Button
@@ -177,6 +177,7 @@
             </IconPicker>
           </div>
           <div class="mt-2 flex items-center justify-end space-x-2 sm:mt-0">
+            <slot name="actions" />
             <Button v-bind="discardButtonProps || {}" :label="__('Discard')" />
             <div class="flex">
               <Button
@@ -184,7 +185,11 @@
                 v-bind="submitButtonProps || {}"
                 :class="{ 'rounded-r-none': scheduleSend }"
                 :disabled="submitButtonProps?.disabled || sendBlocked"
-                :label="`${__('Send')} (${submitShortcutLabel})`"
+                :label="
+                  isPhone
+                    ? __('Send')
+                    : `${__('Send')} (${submitShortcutLabel})`
+                "
               />
               <ScheduleSendButton
                 v-if="scheduleSend"
@@ -228,6 +233,7 @@ import {
 import { useTelemetry } from '@framework/ui/telemetry'
 import { useDocument } from '@/data/document'
 import { validateEmail, submitShortcutLabel } from '@/utils'
+import { isPhone } from '@/composables/phone'
 import Paragraph from '@tiptap/extension-paragraph'
 import { ref, computed, nextTick, inject, watch } from 'vue'
 
@@ -283,6 +289,8 @@ const fromEmail = ref('')
 const toEmails = ref(modelValue.value.email ? [modelValue.value.email] : [])
 const ccEmails = ref([])
 const bccEmails = ref([])
+// Communication this email replies to; Frappe threads the email on its message_id
+const inReplyTo = ref('')
 const ccInput = ref(null)
 const bccInput = ref(null)
 
@@ -430,6 +438,7 @@ defineExpose({
   toEmails,
   ccEmails,
   bccEmails,
+  inReplyTo,
   sendBlocked,
 })
 </script>
