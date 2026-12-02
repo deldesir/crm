@@ -1,4 +1,4 @@
-<!-- The generic record page at phone width: back and status in the header, the record's tabs, and its quick actions at the foot. -->
+<!-- The generic record page at phone width: back and status in the header, the record's card with its people pills and a script's header components in one row under it, the record's tabs, and its quick actions at the foot. -->
 <template>
   <RecordHeaderPhone :doctype="doctype">
     <template #status>
@@ -16,6 +16,24 @@
         :isReadOnly="Boolean(lockReason)"
         @setImage="(url) => emit('setImage', url)"
       />
+      <!-- the people pills, then a script's header components (the desktop
+           draws those in its header); when all draw nothing, the row goes -->
+      <div class="flex flex-wrap items-center gap-2 px-4 pb-3 empty:hidden">
+        <RecordPeoplePhone
+          :doctype="doctype"
+          :name="name"
+          :meta="meta"
+          :title="title"
+          @changed="timeline.reload()"
+        />
+        <component
+          :is="item.component"
+          v-for="item in headerComponents"
+          :key="item.name || item.label"
+          v-bind="getScriptProps(item, 'action')"
+          @reload="emit('reload')"
+        />
+      </div>
       <div v-if="!areTabsReady" class="h-11 border-y border-outline-gray-1" />
       <RecordTabsPhone
         v-else
@@ -30,6 +48,7 @@
         :attachmentsVersion="attachmentsVersion"
         :getScriptProps="getScriptProps"
         @created="onRefresh()"
+        @action="runQuickAction"
       />
     </PullToRefresh>
     <DiscardSaveBar
@@ -84,11 +103,16 @@ import DetailsSheetPhone from '@/components/GenericRecord/phone/DetailsSheetPhon
 import QuickActionsPhone from '@/components/GenericRecord/phone/QuickActionsPhone.vue'
 import RecordCardPhone from '@/components/GenericRecord/phone/RecordCardPhone.vue'
 import RecordHeaderPhone from '@/components/GenericRecord/phone/RecordHeaderPhone.vue'
+import RecordPeoplePhone from '@/components/GenericRecord/phone/RecordPeoplePhone.vue'
 import RecordTabsPhone from '@/components/GenericRecord/phone/RecordTabsPhone.vue'
 import { useDoctypeModal } from '@/composables/doctypeModal'
-import { hasCreatePermission } from '@/data/createPermission'
+import { hasCreatePermission } from '@/data/permission'
 import { getWritableChanges } from '@/utils/recordPage'
 import { canCreateRecord, getQuickActions } from '@/utils/recordPagePhone'
+import {
+  addScriptQuickActions,
+  runScriptQuickAction,
+} from '@/utils/pageExtensions'
 import { computed, provide, ref } from 'vue'
 import { useDocument } from '@/data/document'
 
@@ -107,6 +131,8 @@ const props = defineProps({
   canDelete: { type: Boolean, default: false },
   /** The page's header actions, as the desktop header shows them. */
   headerActions: { type: Array, default: () => [] },
+  /** The page's header items with a `component` (splitHeaderItems). */
+  headerComponents: { type: Array, default: () => [] },
   /** The props a script's tab or panel section component gets. */
   getScriptProps: { type: Function, required: true },
   timeline: { type: Object, required: true },
@@ -126,6 +152,7 @@ const emit = defineEmits([
   'duplicate',
   'openDesk',
   'delete',
+  'reload',
 ])
 
 const activeTab = defineModel('activeTab', {
@@ -144,12 +171,15 @@ const canAddActivity = (tab, doctype) =>
   props.lockReason !== 'read-only' &&
   canCreateRecord(hasCreatePermission(doctype))
 const quickActions = computed(() =>
-  getQuickActions({
-    canEmail: props.canEmail,
-    canNote: canAddActivity('notes', 'FCRM Note'),
-    canTask: canAddActivity('tasks', 'CRM Task'),
-    canAttach: !props.lockReason,
-  }),
+  addScriptQuickActions(
+    getQuickActions({
+      canEmail: props.canEmail,
+      canNote: canAddActivity('notes', 'FCRM Note'),
+      canTask: canAddActivity('tasks', 'CRM Task'),
+      canAttach: !props.lockReason,
+    }),
+    document.quickActions,
+  ),
 )
 
 const isUnsaved = computed(() => Boolean(document.isDirty) && !props.lockReason)
@@ -167,6 +197,7 @@ provide(
 )
 
 function runQuickAction(key) {
+  if (runScriptQuickAction(document.quickActions, key)) return
   if (key === 'details') detailsOpen.value = true
   else if (key === 'note') openActivityForm('FCRM Note', 'Note')
   else if (key === 'task') openActivityForm('CRM Task', 'Task')

@@ -3,12 +3,14 @@ from frappe import _
 from frappe.desk.doctype.custom_sidebar.address import SidebarAddress
 from frappe.desk.doctype.custom_sidebar.custom_sidebar import (
 	arrangement_of,
+	get_resolved_sidebar_items,
 	get_sidebar_layer,
-	layer_user,
-	save_layer,
+	save_sidebar_layer,
 )
 from frappe.desk.doctype.sidebar.sidebar import item_key
 from frappe.permissions import get_doctypes_with_read
+
+from crm.fcrm.doctype.crm_view_settings.crm_view_settings import get_visibility_filters
 
 SIDEBAR = "Frappe CRM"
 SECTION = "Section Break"
@@ -20,7 +22,8 @@ VIEW_SETTINGS = "CRM View Settings"
 # The keys of Frappe's layer state that CRM's API returns; a key Frappe adds later stays out.
 LAYER_KEYS = ("items", "below", "modified", "item_types", "site_modified")
 
-# The DocType each built-in page lists, and the page's label. A layer cannot add these again.
+# The DocType each built-in page lists, and the page's label (also its route name). A layer cannot
+# add these again.
 BUILT_IN_DOCTYPES = {
 	"CRM Lead": "Leads",
 	"CRM Deal": "Deals",
@@ -33,21 +36,11 @@ BUILT_IN_DOCTYPES = {
 
 
 def get_items() -> list[dict]:
-	"""The rows the session user sees, in order: hidden rows, the rows of a hidden section and saved
-	views the user cannot open are left out. Frappe has already dropped the rows the user cannot read."""
-	items = arrangement_of(SidebarAddress.of(SIDEBAR), frappe.session.user)
+	"""The rows the session user sees, in order. Frappe leaves out hidden rows, the rows of a hidden
+	section and rows the user cannot read; CRM leaves out saved views the user cannot open."""
+	items = get_resolved_sidebar_items(SIDEBAR)
 	openable = get_openable_views(items)
-	shown = []
-	section_hidden = False
-	for item in items:
-		if item["type"] == SECTION:
-			section_hidden = bool(item["hidden"])
-		if item["hidden"] or (item.get("child") and section_hidden):
-			continue
-		if is_view(item) and not is_openable(item, openable):
-			continue
-		shown.append(item)
-	return shown
+	return [item for item in items if not is_view(item) or is_openable(item, openable)]
 
 
 def get_items_for_boot() -> list[dict] | None:
@@ -57,12 +50,31 @@ def get_items_for_boot() -> list[dict] | None:
 	return get_items()
 
 
+def get_site_doctypes() -> list[str]:
+	"""The DocTypes the sidebar opens before any user's own layer: shipped rows and the site's layer,
+	hidden rows included (a user may show them again). A built-in page opens the DocType it lists."""
+	if not frappe.db.exists("Sidebar", SIDEBAR):
+		return []
+	page_doctypes = {page: doctype for doctype, page in BUILT_IN_DOCTYPES.items()}
+	doctypes = []
+	for item in arrangement_of(SidebarAddress.of(SIDEBAR), None):
+		if item.get("link_type") == "DocType":
+			doctypes.append(item["link_to"])
+		elif item["type"] == "CRM Page" and item["link_to"] in page_doctypes:
+			doctypes.append(page_doctypes[item["link_to"]])
+	return doctypes
+
+
 def get_layer(layer: str) -> dict:
-	"""Frappe's editor state for one layer, with `no_access` on rows the user cannot read or open.
+	"""Frappe's editor state for one layer, as `with_no_access` returns it."""
+	return with_no_access(get_sidebar_layer(layer, sidebar=SIDEBAR))
+
+
+def with_no_access(frappe_state: dict) -> dict:
+	"""CRM's keys of Frappe's editor state, with `no_access` on rows the user cannot read or open.
 
 	The site layer is not filtered by permission, so its editor sees every row it stores.
 	"""
-	frappe_state = get_sidebar_layer(layer, sidebar=SIDEBAR)
 	state = {key: frappe_state[key] for key in LAYER_KEYS if key in frappe_state}
 	rows = state["items"] + state["below"]
 	readable = set(get_doctypes_with_read())
@@ -86,7 +98,7 @@ def is_openable(item: dict, openable: set[str]) -> bool:
 
 def get_openable_views(items: list[dict]) -> set[str]:
 	"""The names of the saved views among `items` the session user may open: the view exists, is
-	not a list's standard settings, is public or the user's own, and its DocType is readable."""
+	not a list's standard settings, is visible to the user, and its DocType is readable."""
 	names = view_names(item.get("link_to") for item in items if is_view(item))
 	if not names:
 		return set()
@@ -94,26 +106,24 @@ def get_openable_views(items: list[dict]) -> set[str]:
 	views = frappe.get_list(
 		VIEW_SETTINGS,
 		filters={"name": ["in", names], "is_standard": 0},
-		fields=["name", "dt", "public", "user"],
+		or_filters=get_visibility_filters(frappe.session.user),
+		fields=["name", "dt"],
 	)
-	user = frappe.session.user
-	return {str(view.name) for view in views if (view.public or view.user == user) and view.dt in readable}
+	return {str(view.name) for view in views if view.dt in readable}
 
 
 def save(layer: str, items: list[dict], modified: str | None, site_modified: str | None) -> dict:
 	"""Store `items` as the layer's changes, then return the layer as `get_layer` reads it."""
 	check_sent_rows(items)
-	address = SidebarAddress.of(SIDEBAR)
-	save_layer(address, layer_user(address, layer), items, modified=modified, site_modified=site_modified)
-	return get_layer(layer)
+	return with_no_access(
+		save_sidebar_layer(SIDEBAR, layer, items, modified=modified, site_modified=site_modified)
+	)
 
 
 def check_sent_rows(items: list[dict]) -> None:
-	"""Refuse what Frappe's reduce would hide: a row placed in a View Section (Frappe files it under
-	the section above) and two rows with one identity, such as a DocType sent twice or two
-	sections with one label (Frappe keeps one of them)."""
+	"""Refuse a row placed in a View Section, which Frappe's reduce would file under the section
+	above. Frappe's save refuses two rows with one identity itself."""
 	header = None
-	rows_by_key = {}
 	for item in items:
 		if item.get("type") in (SECTION, "View Section"):
 			header = item
@@ -124,20 +134,6 @@ def check_sent_rows(items: list[dict]) -> None:
 				),
 				title=_("View Section"),
 			)
-		key = item.get("key") or item_key(item)
-		if present := rows_by_key.get(key):
-			frappe.throw(
-				_("{0} is already in the sidebar.").format(_(row_name(present))),
-				title=_("Duplicate Row"),
-			)
-		rows_by_key[key] = item
-
-
-def row_name(item: dict) -> str:
-	"""What a refusal calls a row. A view's name is a number, so a view is called by its label."""
-	if is_view(item):
-		return item.get("label") or item.get("link_to") or ""
-	return item.get("link_to") or item.get("label") or ""
 
 
 def search_doctypes(txt: str, limit: int = 20) -> list[str]:
@@ -189,17 +185,19 @@ def check_added_views(doc) -> None:
 	the site layer takes public views, a user's layer public views or the user's own. Rows the
 	layer added before are left alone; a view that turns private later only hides its row."""
 	rows = get_added_rows(doc, VIEW)
-	views = get_views_by_name([row.link_to for row, is_new in rows if row.link_doctype == VIEW_SETTINGS])
+	names = [row.link_to for row, is_new in rows if row.link_doctype == VIEW_SETTINGS]
+	views = get_views_by_name(names)
+	visible = get_views_by_name(names, get_visibility_filters(doc.user))
 	added = set()
 	for row, is_new in rows:
 		view = views.get(row.link_to) if row.link_doctype == VIEW_SETTINGS else None
 		label = view.label if view else row.label or row.link_to
 		check_once(row.link_to, added, label)
 		if is_new:
-			check_view_fits_layer(view, label, doc.user)
+			check_view_fits_layer(view, label, doc.user, row.link_to in visible)
 
 
-def get_views_by_name(names: list[str]) -> dict[str, frappe._dict]:
+def get_views_by_name(names: list[str], or_filters: dict | None = None) -> dict[str, frappe._dict]:
 	"""Saved views by name, read as the layer's owner would need them, not as the session user."""
 	names = view_names(names)
 	if not names:
@@ -207,7 +205,8 @@ def get_views_by_name(names: list[str]) -> dict[str, frappe._dict]:
 	views = frappe.get_all(
 		VIEW_SETTINGS,
 		filters={"name": ["in", names]},
-		fields=["name", "label", "public", "user", "is_standard"],
+		or_filters=or_filters,
+		fields=["name", "label", "is_standard"],
 	)
 	return {str(view.name): view for view in views}
 
@@ -217,18 +216,18 @@ def view_names(names) -> list[str]:
 	return [str(name) for name in names if name and str(name).isdigit()]
 
 
-def check_view_fits_layer(view: dict | None, label: str, user: str | None) -> None:
+def check_view_fits_layer(view: dict | None, label: str, user: str | None, is_visible: bool) -> None:
+	"""`is_visible`: the layer's readers may open the view, by `get_visibility_filters`."""
 	if not view or view.is_standard:
 		frappe.throw(_("The view {0} no longer exists.").format(label), title=_("View Not Found"))
-	if view.public:
+	if is_visible:
 		return
 	if not user:
 		frappe.throw(
 			_("{0} is a private view. Only public views can be added for everyone.").format(label),
 			title=_("Private View"),
 		)
-	if view.user != user:
-		frappe.throw(_("{0} is another user's private view.").format(label), title=_("Private View"))
+	frappe.throw(_("{0} is another user's private view.").format(label), title=_("Private View"))
 
 
 def get_added_rows(doc, item_type: str) -> list[tuple]:

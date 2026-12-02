@@ -69,6 +69,7 @@
           <LinkedListPhone
             v-if="current.linkedList"
             v-bind="getScriptProps(current, 'tab')"
+            @linked="emit('created')"
           />
           <component
             :is="current.component"
@@ -90,13 +91,13 @@
           />
           <RecordTimeline
             v-else
-            v-model:doc="record.doc"
-            :doctype="doctype"
             :activities="getTabActivities(current)"
             :loading="timeline.loading"
             :paginate="current.value === 'activity' ? paginate : null"
-            :emptyLabel="current.label"
-            @reload="timeline.reload()"
+            :tab="current.value"
+            :label="current.label"
+            :icon="current.iconLeft"
+            @action="(key) => emit('action', key)"
           />
         </div>
       </Transition>
@@ -111,7 +112,6 @@ import LinkedListPhone from '@/components/GenericRecord/phone/LinkedListPhone.vu
 import RecordTimeline from '@/components/GenericRecord/RecordTimeline.vue'
 import { getSwipeStep } from '@/utils/recordPagePhone'
 import { computed, nextTick, ref, watch } from 'vue'
-import { useDocument } from '@/data/document'
 
 const props = defineProps({
   doctype: { type: String, required: true },
@@ -126,10 +126,7 @@ const props = defineProps({
   getScriptProps: { type: Function, required: true },
 })
 
-// `record`, not `document`: the script also reads the global `document`
-const { document: record } = useDocument(props.doctype, props.name)
-
-const emit = defineEmits(['created'])
+const emit = defineEmits(['created', 'action'])
 
 // tabs stay out of history: Back leaves the record, it does not step through tabs
 const activeTab = defineModel('activeTab', {

@@ -1,5 +1,6 @@
 import inspect
 import json
+import re
 from unittest.mock import patch
 
 import frappe
@@ -88,6 +89,11 @@ def insert_site_layer(rows):
 	return frappe.get_doc(
 		{"doctype": "Custom Sidebar", "sidebar": SIDEBAR, "user": "", "sidebar_items": rows}
 	).insert(ignore_permissions=True)
+
+
+def duplicate_refusal_pattern(name):
+	"""The message of a refused second row for `name`: Frappe refuses it on save and on every write."""
+	return rf"<strong>{re.escape(name)}</strong> is on this sidebar more than once"
 
 
 class TestCRMSidebar(IntegrationTestCase):
@@ -268,8 +274,14 @@ class TestCRMSidebar(IntegrationTestCase):
 
 	def test_the_same_doctype_twice_is_refused(self):
 		row = {"item_type": "DocType", "link_to": "ToDo", "label": "ToDo", "added": 1}
-		with self.assertRaisesRegex(frappe.ValidationError, "ToDo is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("ToDo")):
 			insert_site_layer([row, {**row, "label": "Again"}])
+
+	def test_one_doctype_twice_with_other_filters_is_refused(self):
+		"""Frappe counts these as two items; CRM's hook still allows one row per added DocType."""
+		row = {"item_type": "DocType", "link_to": "ToDo", "label": "ToDo", "added": 1}
+		with self.assertRaisesRegex(frappe.ValidationError, "ToDo is already in the sidebar"):
+			insert_site_layer([row, {**row, "label": "Open", "filters": '{"status": "Open"}'}])
 
 	def test_a_row_in_a_view_section_is_refused(self):
 		row = {
@@ -284,7 +296,7 @@ class TestCRMSidebar(IntegrationTestCase):
 			insert_site_layer([row])
 
 	def test_a_doctype_sent_twice_is_refused(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "ToDo is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("ToDo")):
 			self.edit_site(
 				lambda items: items.extend(
 					[new_section("Ops"), new_doctype_row("ToDo"), new_doctype_row("ToDo")]
@@ -293,7 +305,7 @@ class TestCRMSidebar(IntegrationTestCase):
 
 	def test_a_user_cannot_add_a_doctype_the_site_added(self):
 		self.edit_site(lambda items: items.extend([new_section("Ops"), new_doctype_row("ToDo")]))
-		with self.assertRaisesRegex(frappe.ValidationError, "ToDo is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("ToDo")):
 			self.edit_user(AGENT, lambda items: items.append(new_doctype_row("ToDo", "Mine")))
 
 	def test_a_row_sent_into_a_view_section_is_refused(self):
@@ -305,7 +317,7 @@ class TestCRMSidebar(IntegrationTestCase):
 			self.edit_site(place_after_public_views)
 
 	def test_two_sections_with_one_label_are_refused(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "Ops is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("Ops")):
 			self.edit_site(lambda items: items.extend([new_section("Ops"), new_section("Ops")]))
 
 	def test_a_built_in_doctype_row_stored_before_still_saves(self):
@@ -433,3 +445,20 @@ class TestCustomizeSidebarPatch(IntegrationTestCase):
 		add_customize_sidebar_menu_item.execute()
 		names = [row.name1 for row in frappe.get_single("FCRM Settings").dropdown_items]
 		self.assertEqual(names.count("customize_sidebar"), 1)
+
+	def test_the_patch_migrates_a_menu_from_before_help(self):
+		# A released site: About sits at the top level, and after_migrate has not moved it into Help yet.
+		# It also keeps a built-in row that the hook dropped since.
+		settings = frappe.get_single("FCRM Settings")
+		settings.append("dropdown_items", {"name1": "logout", "label": "Log out", "is_standard": 1})
+		settings.save()
+		table = {"parenttype": "FCRM Settings", "parentfield": "dropdown_items"}
+		frappe.db.delete("CRM Dropdown Item", {**table, "name1": "customize_sidebar"})
+		frappe.db.set_value("CRM Dropdown Item", {**table, "parent_submenu": "help"}, "parent_submenu", "")
+
+		add_customize_sidebar_menu_item.execute()
+		rows = {row.name1: row for row in frappe.get_single("FCRM Settings").dropdown_items}
+		self.assertIn("customize_sidebar", rows)
+		self.assertEqual(rows["about"].parent_submenu, "help")
+		self.assertEqual(rows["documentation"].parent_submenu, "help")
+		self.assertFalse(rows["logout"].parent_submenu)

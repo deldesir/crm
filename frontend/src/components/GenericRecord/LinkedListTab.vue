@@ -1,21 +1,10 @@
 <!-- A record tab listing the records of another doctype that link here, from
-     a script tab's `linkedList: { doctype, fieldname }`. -->
+     a script tab's `linkedList: { doctype, fieldname }`. Its New and Add
+     existing sit in the page header (LinkedListActions) while it is open,
+     and in its empty state. -->
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex items-center justify-between px-5 py-3">
-      <p class="text-base font-medium text-ink-gray-8">
-        {{ __(doctype) }}
-        <span v-if="response.total" class="text-ink-gray-5">
-          · {{ response.total }}
-        </span>
-      </p>
-      <Button
-        v-if="permissions.create"
-        iconLeft="lucide-plus"
-        :label="__('Create')"
-        @click="create"
-      />
-    </div>
+  <!-- the list sits a step below the tabs, as the list page sits below its controls -->
+  <div class="flex min-h-0 flex-1 flex-col pt-3">
     <GenericListView
       v-if="records.length"
       :doctype="doctype"
@@ -28,25 +17,33 @@
       :totalCount="response.total || 0"
       @loadMore="linkedList.loadMore"
     />
-    <div
+    <EmptyState
       v-else-if="!linkedList.resource.loading"
-      class="flex flex-1 flex-col items-center justify-center gap-2 text-base text-ink-gray-5"
+      inline
+      :name="plural"
+      :title="__('No {0} yet', [plural])"
+      :description="__('{0} linked to this record show up here.', [plural])"
+      :icon="icon"
     >
-      {{ __('No {0} linked to this record', [__(doctype)]) }}
-    </div>
-    <component
-      :is="createDialog.component"
-      v-if="createDialog.show && createDialog.component"
-      v-model="createDialog.show"
-      v-bind="createDialog.props"
-      :defaults="createDialog.defaults"
-    />
+      <template #actions>
+        <LinkedListActions
+          :doctype="doctype"
+          :fieldname="fieldname"
+          :value="value"
+          :label="label"
+          :addExisting="addExisting"
+          :linkedList="linkedList"
+          @linked="linkedList.resource.reload()"
+        />
+      </template>
+    </EmptyState>
   </div>
 </template>
 
 <script setup>
+import LinkedListActions from '@/components/GenericRecord/LinkedListActions.vue'
+import EmptyState from '@/components/ListViews/EmptyState.vue'
 import GenericListView from '@/components/ListViews/GenericListView.vue'
-import { useLinkedListCreate } from '@/data/linkedList'
 import { getMeta } from '@/stores/meta'
 import { computed, reactive } from 'vue'
 
@@ -54,18 +51,27 @@ const props = defineProps({
   // the doctype listed, and its Link field that points here
   doctype: { type: String, required: true },
   fieldname: { type: String, required: true },
+  // what one record is called; the doctype by default
+  label: { type: String, default: '' },
   // this record's name
   value: { type: String, required: true },
+  // offer to point a record that exists at this one
+  addExisting: { type: Boolean, default: false },
+  icon: { type: String, default: 'lucide-list' },
+  // the tab's own name, which reads as the plural: Deals
+  tabLabel: { type: String, default: '' },
   // the page's linked list for this tab, from useLinkedLists
   linkedList: { type: Object, required: true },
 })
 
 const linkedList = props.linkedList
 const meta = getMeta(props.doctype)
+const plural = computed(() =>
+  __(props.tabLabel || props.label || props.doctype),
+)
 
 const response = computed(() => linkedList.resource.data || {})
 const records = computed(() => response.value.records || [])
-const permissions = computed(() => response.value.permissions || {})
 const listModel = reactive({
   data: computed(() => linkedList.resource.data),
   reload: () => linkedList.resource.reload(),
@@ -80,7 +86,4 @@ const cellOptions = computed(() => ({
     Percent: meta.getFormattedPercent,
   },
 }))
-
-// the linked doctype's list script `create`, else Quick Entry
-const { create, dialog: createDialog } = useLinkedListCreate(props, linkedList)
 </script>

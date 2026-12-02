@@ -264,7 +264,8 @@ if int(frappe.__version__.split(".")[0]) < 16:
 doc_events = {
 	"DocType": {
 		"on_update": ["crm.api.generic_pages.clear_doctype_slugs"],
-		"after_rename": ["crm.api.generic_pages.clear_doctype_slugs"],
+		"after_rename": ["crm.api.generic_pages.clear_doctype_slugs", "crm.search_sqlite.on_doctype_change"],
+		"on_trash": ["crm.search_sqlite.on_doctype_change"],
 	},
 	"Event": {
 		"before_validate": ["crm.api.event.hold_google_sync", "crm.api.event.link_participants"],
@@ -352,6 +353,8 @@ doc_events = {
 	},
 	"Custom Sidebar": {
 		"validate": ["crm.fcrm.sidebar.validate_layer"],
+		"on_update": ["crm.search_sqlite.on_sidebar_layer_change"],
+		"on_trash": ["crm.search_sqlite.on_sidebar_layer_change"],
 	},
 	"User": {
 		"before_validate": ["crm.api.live_demo.validate_user"],
@@ -430,7 +433,8 @@ before_tests = "crm.tests.before_tests"
 # Ignore links to specified DocTypes when deleting documents
 # -----------------------------------------------------------
 
-ignore_links_on_delete = ["Failed Lead Sync Log"]
+# A CRM Notification can point at any record, so it must not block deleting one.
+ignore_links_on_delete = ["Failed Lead Sync Log", "CRM Notification"]
 
 # Request Events
 # ----------------
@@ -484,6 +488,7 @@ after_migrate = [
 	"crm.install.add_default_scripts",
 	"crm.install.add_web_form_custom_fields",
 	"crm.install.add_assignment_index",
+	"crm.search_sqlite.refresh_parent_doctypes",
 ]
 
 sqlite_search = ["crm.search_sqlite.CRMSearch"]

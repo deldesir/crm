@@ -1,4 +1,4 @@
-<!-- A phone record's Connections, or a linkedList tab's one group: each linking doctype's records as phone rows, then a quiet "+ New …" row. -->
+<!-- A phone record's Connections: each linking doctype's records as phone rows, then a quiet "+ New …" row. -->
 <template>
   <div class="flex flex-col pb-10">
     <section v-for="group in groups" :key="group.doctype" class="flex flex-col">
@@ -10,7 +10,7 @@
           v-if="group.records.length"
           class="text-sm tabular-nums text-ink-gray-4"
         >
-          {{ group.total ?? group.records.length }}
+          {{ getCountLabel(group) }}
         </span>
       </div>
       <p
@@ -48,14 +48,6 @@
         </component>
       </div>
       <button
-        v-if="group.loadMore && group.records.length < group.total"
-        type="button"
-        class="flex h-12 items-center justify-center border-b border-outline-gray-1 text-base text-ink-gray-6 hover:bg-surface-gray-1"
-        @click="group.loadMore()"
-      >
-        {{ __('Load more') }}
-      </button>
-      <button
         v-if="getNewValues(group)"
         type="button"
         class="flex h-12 items-center gap-2 px-4 text-start text-base text-ink-gray-6 hover:bg-surface-gray-1"
@@ -70,21 +62,17 @@
 
 <script setup>
 import { createDocument } from '@/composables/document'
-import { hasCreatePermission } from '@/data/createPermission'
+import { hasCreatePermission } from '@/data/permission'
 import { getMeta } from '@/stores/meta'
+import { getCountLabel } from '@/utils/connections'
 import { canCreateRecord, getNewLinkedValues } from '@/utils/recordPagePhone'
 import { watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 const props = defineProps({
-  /**
-   * groupConnections' `[{ doctype, records }]`. A group may also carry its
-   * `total`, a `loadMore()`, the `newValues` that link a new record here and
-   * `canCreate` from its list response (else create permission is asked),
-   * and a `create()` that replaces Quick Entry.
-   */
+  /** groupConnections' `[{ doctype, records }]`. */
   groups: { type: Array, required: true },
-  /** This record, for the link "+ New" fills when a group has no `newValues`. */
+  /** This record, for the link "+ New" fills. */
   doctype: { type: String, default: null },
   name: { type: String, default: null },
 })
@@ -103,19 +91,16 @@ watch(
 )
 
 // "+ New" shows where the user may create the linking doctype's records
-function getNewValues({ doctype, newValues, canCreate }) {
+function getNewValues({ doctype }) {
   const meta = metas[doctype]?.value
-  const values =
-    newValues || getNewLinkedValues(meta?.fields, props.doctype, props.name)
-  const allowed = canCreate ?? hasCreatePermission(doctype)
-  if (!values || !canCreateRecord(allowed, meta)) {
+  const values = getNewLinkedValues(meta?.fields, props.doctype, props.name)
+  if (!values || !canCreateRecord(hasCreatePermission(doctype), meta)) {
     return null
   }
   return values
 }
 
 function create(group) {
-  if (group.create) return group.create()
   createDocument(group.doctype, getNewValues(group), null, () =>
     emit('created'),
   )
