@@ -1,5 +1,5 @@
 <template>
-  <div v-if="field.visible" class="field">
+  <div v-if="field.visible" class="field" :data-fieldname="field.fieldname">
     <div
       v-if="
         field.fieldtype != 'Check' &&
@@ -65,6 +65,21 @@
       :parentFieldname="field.fieldname"
       :readOnly="Boolean(field.read_only)"
     />
+    <!-- a script's multi-value field, such as a contact's emails: pick the primary, add, edit, remove -->
+    <div
+      v-else-if="field.fieldtype === 'Dropdown'"
+      class="rounded bg-surface-gray-2"
+    >
+      <PrimaryDropdown
+        :value="data[field.fieldname]"
+        :placeholder="getPlaceholder(field)"
+        :itemPlaceholder="field.itemPlaceholder"
+        :options="field.options"
+        :validate="field.validate"
+        :onCreate="field.onCreate"
+        :label="__(field.label)"
+      />
+    </div>
     <SheetPicker
       v-else-if="field.fieldtype === 'Select' && usesSheet"
       :modelValue="data[field.fieldname]"
@@ -154,6 +169,14 @@
         :iconLeft="EditIcon"
         @click="field.edit(data[field.fieldname])"
       />
+      <Button
+        v-else-if="linkedRecordRoute"
+        class="shrink-0"
+        :icon="ArrowUpRightIcon"
+        :aria-label="__('Open')"
+        :tooltip="__('Open')"
+        @click="router.push(linkedRecordRoute)"
+      />
     </div>
 
     <TableMultiselectInput
@@ -197,6 +220,7 @@
     <Combobox
       v-else-if="field.fieldtype === 'Autocomplete'"
       v-model="data[field.fieldname]"
+      class="w-full"
       :options="getAutocompleteOptions(field)"
       :placeholder="getPlaceholder(field)"
       :disabled="Boolean(field.disabled)"
@@ -382,6 +406,9 @@
         @click.stop="openExternalUrl(data[field.fieldname])"
       />
     </div>
+    <p v-if="field.error" class="mt-1.5 text-p-sm text-ink-red-4">
+      {{ field.error }}
+    </p>
   </div>
 </template>
 <script setup>
@@ -405,6 +432,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import TableMultiselectInput from '@/components/Controls/TableMultiselectInput.vue'
 import Link from '@/components/Controls/Link.vue'
 import Grid from '@/components/Controls/Grid.vue'
+import PrimaryDropdown from '@/components/PrimaryDropdown.vue'
 import SheetPicker from '@/components/Controls/SheetPicker.vue'
 import DatePickerSheet from '@/components/Controls/DatePickerSheet.vue'
 import FieldActionPhone from '@/components/FieldLayout/FieldActionPhone.vue'
@@ -419,6 +447,7 @@ import {
 } from '@/utils'
 import { flt, formatNumber, formatCurrency } from '@/utils/numberFormat.js'
 import { getMeta } from '@/stores/meta'
+import { getLinkedRecordRoute } from '@/utils/doctypeRoutes'
 import {
   parseLinkFilters,
   applyStateFieldOptions,
@@ -438,6 +467,7 @@ import {
   TimePicker,
 } from 'frappe-ui'
 import { computed, provide, inject, ref, h, unref } from 'vue'
+import { useRouter } from 'vue-router'
 
 const props = defineProps({
   field: { type: Object, required: true },
@@ -475,6 +505,14 @@ if (doctype) {
 }
 
 const { users, getUser } = usersStore()
+const router = useRouter()
+
+// A saved record's Link value opens on its CRM page; not in a grid row or preview.
+const linkedRecordRoute = computed(() =>
+  preview || isGridRow || !unref(docname)
+    ? null
+    : getLinkedRecordRoute(field.value, data.value),
+)
 
 let triggerOnChange
 let triggerButton

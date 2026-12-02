@@ -4,7 +4,7 @@ from frappe.model.document import get_controller
 from frappe.utils import make_filter_tuple
 
 from crm.api import list_hooks
-from crm.api.generic_pages import BUILT_IN_PAGE_DOCTYPES
+from crm.api.generic_pages import has_hand_built_page
 from crm.api.list_defaults import MODIFIED_COLUMN, NAME_COLUMN, MetaListDefaults
 from crm.utils import is_frappe_version
 
@@ -217,7 +217,7 @@ class KanbanQuery:
 			kanban_column["all_count"] = get_count(self.doctype, filters)
 			kanban_column["count"] = len(records)
 			# only built-in pages draw email, comment, task and note counts on cards
-			if self.doctype in BUILT_IN_PAGE_DOCTYPES:
+			if has_hand_built_page(self.doctype):
 				set_activity_counts(records, self.doctype)
 
 		if order:
@@ -247,7 +247,7 @@ def get_link_column_names(doctype, linked_doctype, fieldname):
 	LINK_COLUMN_LIMIT records the user can read, or, with no access to `linked_doctype`,
 	the values its own records hold.
 	"""
-	if doctype in BUILT_IN_PAGE_DOCTYPES:
+	if has_hand_built_page(doctype):
 		return frappe.get_all(linked_doctype, fields=["name"], order_by="modified asc")
 	if frappe.has_permission(linked_doctype, "select"):
 		return frappe.get_list(
@@ -283,6 +283,34 @@ def prepare_filters(doctype, filters, default_filters=None):
 
 	apply_comments_filter(doctype, filters)
 	return filters
+
+
+def add_child_filter(doctype, filters, child_filter):
+	"""Narrow `filters` to the records of `doctype` with a row of a child table whose field holds a value.
+
+	child_filter: {"doctype": the child table, "fieldname": its field, "value": the value}. The rows
+	are read with the user's permission on `doctype`, and a record with two such rows counts once.
+	"""
+	child_doctype, fieldname = child_filter.get("doctype"), child_filter.get("fieldname")
+	if child_doctype not in {field.options for field in frappe.get_meta(doctype).get_table_fields()}:
+		frappe.throw(_("{0} is not a child table of {1}").format(child_doctype, doctype))
+	if not frappe.get_meta(child_doctype).has_field(fieldname):
+		frappe.throw(_("{0} has no field {1}").format(child_doctype, fieldname))
+	if "name" in filters:
+		frappe.throw(_("A child table filter cannot be combined with a name filter"))
+
+	filters["name"] = [
+		"in",
+		frappe.get_list(
+			child_doctype,
+			filters={fieldname: child_filter.get("value"), "parenttype": doctype},
+			fields=["parent"],
+			parent_doctype=doctype,
+			distinct=True,
+			pluck="parent",
+			limit_page_length=0,
+		),
+	]
 
 
 def apply_comments_filter(doctype, filters):

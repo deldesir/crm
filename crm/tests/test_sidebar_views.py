@@ -9,6 +9,7 @@ from crm.tests.test_sidebar import (
 	OTHER_AGENT,
 	TODAY,
 	by_key,
+	duplicate_refusal_pattern,
 	insert_site_layer,
 	keys,
 	make_user,
@@ -100,12 +101,12 @@ class TestSidebarViewItems(IntegrationTestCase):
 
 	def test_the_same_view_twice_is_refused(self):
 		row = new_view_row(self.public_view)
-		with self.assertRaisesRegex(frappe.ValidationError, "Hot leads is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("Hot leads")):
 			self.edit("site", MANAGER, lambda items: items.extend([row, {**row, "label": "Again"}]))
 
 	def test_a_user_cannot_add_a_view_the_site_added(self):
 		self.edit("site", MANAGER, lambda items: items.append(new_view_row(self.public_view)))
-		with self.assertRaisesRegex(frappe.ValidationError, "is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("Hot leads")):
 			self.edit("user", AGENT, lambda items: items.append(new_view_row(self.public_view)))
 
 	def test_the_same_view_twice_in_one_layer_is_refused_on_write(self):
@@ -116,7 +117,7 @@ class TestSidebarViewItems(IntegrationTestCase):
 			"label": "Hot leads",
 			"added": 1,
 		}
-		with self.assertRaisesRegex(frappe.ValidationError, "Hot leads is already in the sidebar"):
+		with self.assertRaisesRegex(frappe.ValidationError, duplicate_refusal_pattern("Hot leads")):
 			insert_site_layer([row, {**row, "label": "Again"}])
 
 	def test_a_view_of_another_view_doctype_is_refused(self):
@@ -191,3 +192,39 @@ class TestSidebarViewItems(IntegrationTestCase):
 			by_key(get_sidebar_layer("user")["items"], view_key(self.agent_view))["no_access"], 1
 		)
 		self.assertEqual(keys(get_sidebar()), TODAY)
+
+
+class TestSidebarPublicViewRule(IntegrationTestCase):
+	"""The sidebar sees a saved view by the rule `get_views` uses: `public`, or the user's own."""
+
+	def setUp(self):
+		make_user(AGENT, "Sales User")
+		make_user(OTHER_AGENT, "Sales User")
+		make_user(MANAGER, "Sales User", "Sales Manager")
+		for name in frappe.get_all("Custom Sidebar", {"sidebar": SIDEBAR}, pluck="name"):
+			frappe.delete_doc("Custom Sidebar", name, ignore_permissions=True, force=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def add_for_everyone(self, view):
+		frappe.set_user(MANAGER)
+		state = get_sidebar_layer("site")
+		save("site", state, [*state["items"], new_view_row(view)])
+
+	def test_a_public_view_that_names_a_user_is_everyones(self):
+		team_view = make_view("Team leads", public=1, user=AGENT)
+		self.add_for_everyone(team_view)
+
+		frappe.set_user(OTHER_AGENT)
+		self.assertIn(view_key(team_view), keys(get_sidebar()))
+
+	def test_just_me_adds_a_public_view_that_names_another_user(self):
+		team_view = make_view("Team leads", public=1, user=AGENT)
+		frappe.set_user(OTHER_AGENT)
+		state = get_sidebar_layer("user")
+		save("user", state, [*state["items"], new_view_row(team_view)])
+		self.assertIn(view_key(team_view), keys(get_sidebar()))
+
+	def test_a_view_with_no_user_that_is_not_public_is_no_ones(self):
+		orphan = make_view("Orphan leads")
+		with self.assertRaisesRegex(frappe.ValidationError, "Only public views can be added for everyone"):
+			self.add_for_everyone(orphan)
