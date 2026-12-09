@@ -41,8 +41,9 @@ READS = frozenset(
 
 class TestListViewApiRules(AgentApiRules, IntegrationTestCase):
 	api_module = list_view
-	methods = READS | READS_WITH_POST | {"set_quick_filters"}
-	reads = READS
+	methods = READS | READS_WITH_POST | {"set_quick_filters", "get_breakdown"}
+	# get_breakdown needs group_by, so test_reads_do_not_write leaves it to test_breakdown
+	reads = READS | {"get_breakdown"}
 	reads_with_post = READS_WITH_POST
 
 	def test_reads_do_not_write(self):
@@ -402,6 +403,39 @@ class TestMetaListDefaults(IntegrationTestCase):
 		defaults = meta_defaults([series, field("city", in_list_view=1)])
 		self.assertIsNone(defaults.select_field)
 		self.assertEqual(keys(defaults), ["name", "city", "modified"])
+
+
+class TestVirtualFieldsAreNotQueryable(IntegrationTestCase):
+	"""Virtual fields have no column, so the query builder refuses to sort, filter or group by them."""
+
+	def setUp(self):
+		meta = Meta(
+			frappe.get_doc(
+				{
+					"doctype": "DocType",
+					"name": "Virtual Field Test",
+					"module": "FCRM",
+					"fields": [field("city"), field("message_count", "Int", is_virtual=1)],
+				}
+			)
+		)
+		patcher = patch("frappe.get_meta", return_value=meta)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def test_sort_fields_skip_virtual_fields(self):
+		self.assert_offers_only_city(list_view.get_sort_fields("ToDo"))
+
+	def test_filter_fields_skip_virtual_fields(self):
+		self.assert_offers_only_city(list_view.get_filter_fields("ToDo"))
+
+	def test_group_by_fields_skip_virtual_fields(self):
+		self.assert_offers_only_city(list_view.get_group_by_fields("ToDo"))
+
+	def assert_offers_only_city(self, fields):
+		fieldnames = {f["fieldname"] for f in fields}
+		self.assertIn("city", fieldnames)
+		self.assertNotIn("message_count", fieldnames)
 
 
 GET_DATA_KEYS = {
