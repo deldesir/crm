@@ -50,29 +50,36 @@ const routes = [
     name: 'Dashboard',
     component: () => import('@/pages/Dashboard.vue'),
   },
+  // the Leads and Deals lists are the generic list page; the routes keep their
+  // names and paths, so saved views, landing pages and links still find them
   {
     alias: '/leads',
     path: '/leads/view/:viewType?',
     name: 'Leads',
-    component: () => import('@/pages/Leads.vue'),
+    component: () => import('@/pages/GenericList.vue'),
+    props: { doctype: 'CRM Lead' },
+    meta: { viewKey: getListViewKey },
   },
+  // the Lead and Deal record pages are the generic one; the routes keep their names and paths
   {
     path: '/leads/:leadId',
     name: 'Lead',
-    component: () => import(`@/pages/${handleMobileView('Lead')}.vue`),
-    props: true,
+    component: () => import('@/pages/GenericRecord.vue'),
+    props: (route) => ({ doctype: 'CRM Lead', name: route.params.leadId }),
   },
   {
     alias: '/deals',
     path: '/deals/view/:viewType?',
     name: 'Deals',
-    component: () => import('@/pages/Deals.vue'),
+    component: () => import('@/pages/GenericList.vue'),
+    props: { doctype: 'CRM Deal' },
+    meta: { viewKey: getListViewKey },
   },
   {
     path: '/deals/:dealId',
     name: 'Deal',
-    component: () => import(`@/pages/${handleMobileView('Deal')}.vue`),
-    props: true,
+    component: () => import('@/pages/GenericRecord.vue'),
+    props: (route) => ({ doctype: 'CRM Deal', name: route.params.dealId }),
   },
   {
     alias: '/notes',
@@ -190,10 +197,6 @@ const routes = [
 ]
 
 setPageRoutes(routes)
-
-const handleMobileView = (componentName) => {
-  return isMobileView() ? `Mobile${componentName}` : componentName
-}
 
 async function mobileHomeRoute() {
   const { views, getDefaultView } = viewsStore()
@@ -353,11 +356,6 @@ router.beforeEach(async (to, from, routerNext) => {
     window.location.href = '/login?redirect-to=/crm'
   } else if (to.matched.length === 0) {
     next({ name: 'Invalid Page' })
-  } else if (['Deal', 'Lead'].includes(to.name) && !to.hash) {
-    let storageKey = to.name === 'Deal' ? 'lastDealTab' : 'lastLeadTab'
-    const activeTab = localStorage.getItem(storageKey) || 'activity'
-    const hash = '#' + activeTab
-    next({ ...to, hash })
   } else if (['Generic List', 'Generic Record'].includes(to.name)) {
     next(await getGenericRouteRedirect(to))
   } else if (

@@ -3,7 +3,8 @@ import { getScript } from '@/data/script'
 import { getMeta } from '@/stores/meta'
 import { useAttachments } from '@/composables/useAttachments'
 import { runSequentially, parseAssignees, sanitizeText } from '@/utils'
-import { findMissingMandatory } from '@/utils/fieldTransforms'
+import { landOn } from '@/fieldKit/landing'
+import { findMissingRequired } from '@/utils/fieldTransforms'
 import { getWritableChanges } from '@/utils/recordPage'
 import {
   CONFIRM_RECIPIENT_CHANGE,
@@ -17,7 +18,14 @@ import {
   getSourceFieldnames,
 } from '@/utils/fetchFrom'
 import { call, createDocumentResource, createResource, toast } from 'frappe-ui'
-import { effectScope, getCurrentInstance, reactive, ref, watch } from 'vue'
+import {
+  effectScope,
+  getCurrentInstance,
+  reactive,
+  ref,
+  toRaw,
+  watch,
+} from 'vue'
 
 const documentsCache = {}
 const controllersCache = {}
@@ -73,10 +81,11 @@ export async function deleteDocument(doctype, docname) {
 
 /**
  * `checkModified`: save through crm.api.record.update_record, which refuses a
- * save when the record changed after it was loaded. The refusal is kept on the
- * document as `conflict`. A document this call creates does not reload itself
- * on realtime updates, so unsaved edits are never replaced behind the user's
- * back; the caller reloads it when nothing is unsaved.
+ * save when a field it changes was saved by someone else after the record was
+ * loaded. The refusal is kept on the document as `conflict`. A document this
+ * call creates does not reload itself on realtime updates, so unsaved edits are
+ * never replaced behind the user's back; the caller reloads it when nothing is
+ * unsaved.
  *
  * `toastLoadErrors: false`: a record that is missing or not permitted raises
  * no toast, for a caller that shows its own error page.
@@ -87,8 +96,7 @@ export function useDocument(
   { checkModified = false, toastLoadErrors = true, ...resourceOverrides } = {},
 ) {
   if (typeof docname === 'number') docname = String(docname)
-  const { setupScript, scripts, hasNoScripts, hasNoPageScripts } =
-    getScript(doctype)
+  const { setupScript, scripts, hasNoScripts } = getScript(doctype)
   const meta = getMeta(doctype)
   const { trackOldFile, processPendingDeletions } = useAttachments(
     doctype,
@@ -109,12 +117,11 @@ export function useDocument(
           name: docname,
           onSuccess: async () => await setupFormScript(),
           onError: (err) => {
-            const deletionKey = `${doctype}:${docname}`
+            // kept until it expires: the timeline checks it after this refetch
             if (
               err.exc_type === 'DoesNotExistError' &&
-              intentionallyDeletedDocs.has(deletionKey)
+              isDocumentDeleted(doctype, docname)
             ) {
-              intentionallyDeletedDocs.delete(deletionKey)
               return
             }
             error.value = err
@@ -186,7 +193,7 @@ export function useDocument(
           console.error(err)
           return
         }
-        const mandatory = checkMandatory(documentsCache[doctype][docname].doc)
+        const mandatory = checkMandatory()
         if (mandatory) return
         // kept so a save resent after the WhatsApp recipient prompt still
         // runs the caller's onSuccess
@@ -232,7 +239,12 @@ export function useDocument(
         doctype,
         name: docname,
         values,
-        modified: resource.originalDoc.modified,
+        original: Object.fromEntries(
+          Object.keys(values).map((field) => [
+            field,
+            resource.originalDoc[field] ?? null,
+          ]),
+        ),
       })
       resource.conflict = null
       await resource.reload()
@@ -389,25 +401,30 @@ export function useDocument(
     return []
   }
 
-  function checkMandatory(doc) {
-    let fields = meta?.doctypesMeta?.[doctype]?.fields || []
+  function checkMandatory() {
+    const fields = meta?.doctypesMeta?.[doctype]?.fields || []
+    const labels = markMissingRequired(fields)
+    if (!labels.length) return
+    const message = __('Mandatory fields required: {0}', [labels.join(', ')])
+    toast.error(message)
+    return message
+  }
 
-    if (!fields || fields.length === 0) return
-
-    const overrides =
-      documentsCache[doctype][docname || '']?.fieldPropertyOverrides || {}
-
-    const missingFields = findMissingMandatory(fields, doc, {
-      propertyOverrides: overrides,
+  /**
+   * Marks the required fields among `fields` that the record leaves empty, and lands on
+   * the first (see requiredErrors); their labels, none when all are filled.
+   */
+  function markMissingRequired(fields) {
+    const resource = documentsCache[doctype][docname || '']
+    const missing = findMissingRequired(fields, resource.doc, {
+      propertyOverrides: resource.fieldPropertyOverrides || {},
       doctypesMeta: meta?.doctypesMeta || {},
     })
-
-    if (missingFields.length > 0) {
-      toast.error(
-        __('Mandatory fields required: {0}', [missingFields.join(', ')]),
-      )
-      return __('Mandatory fields required: {0}', [missingFields.join(', ')])
-    }
+    // a reload or a fresh new record brings another doc, which has no marks
+    resource.missingRequired = { doc: toRaw(resource.doc), fields: missing }
+    if (missing.length)
+      landOn(resource, missing[0].table || missing[0].fieldname)
+    return missing.map((field) => field.label)
   }
 
   async function triggerOnLoad() {
@@ -616,12 +633,12 @@ export function useDocument(
     permissions: permissionsCache[doctype][docname || ''],
     scripts,
     hasNoScripts,
-    hasNoPageScripts,
     error,
     getControllers,
     triggerOnLoad,
     triggerOnRender,
     triggerOnBeforeCreate,
+    markMissingRequired,
     triggerOnValidate,
     triggerOnSave,
     triggerOnError,

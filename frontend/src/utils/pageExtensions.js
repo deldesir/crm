@@ -81,6 +81,11 @@ export function toLinkedListTab(tab, component, docname) {
  * after them. An item needs a `name` and a `component`, or a `linkedList`
  * (as a tab's), drawn by `linkedListComponent` for record `docname`. An item
  * whose `condition` is not met drops the section of its name.
+ *
+ * On a phone a section with a `component` is a tab, unless it sets
+ * `phone: 'glance'`: then it is a row under the record's card, drawn by its
+ * `glance` component (with the same props; a button in it stops the click),
+ * and a tap opens `component` in a sheet headed `title` (else `label`).
  */
 export function mergePanelSections(
   sections = [],
@@ -109,6 +114,18 @@ export function mergePanelSections(
     else merged[index] = section
   }
   return merged
+}
+
+/**
+ * The desktop panel's sections split for the people block: an SLA section that comes
+ * first, and no script hides, joins the people rows; the rest stay sections.
+ */
+export function splitLeadSla(sections, overrides = {}) {
+  const first = sections?.[0]
+  if (first?.name !== 'sla' || overrides?.sla?.hidden) {
+    return { leadSla: null, rest: sections }
+  }
+  return { leadSla: first, rest: sections.slice(1) }
 }
 
 /** The doctypes a script lists in a `linkedList` tab or panel section it shows. */
@@ -176,7 +193,7 @@ function toPanelSection(item, linkedListComponent, docname) {
 
 /**
  * The record's quick actions with a script's `quickActions` (`{ key, label,
- * icon, condition, run }`) after Email, before Comment. An action shows while
+ * shortLabel, icon, condition, run }`) after Email, before Comment. An action shows while
  * its `condition` (a value, or a function) holds; one that throws is hidden.
  * An item with `patch` changes the built-in action of its key instead.
  */
@@ -211,7 +228,7 @@ export function runScriptQuickAction(scriptActions = [], key) {
 }
 
 // a script item's `condition`: none, a value or a function; one that throws is off
-function isConditionMet(item) {
+export function isConditionMet(item) {
   if (item.condition == null) return true
   try {
     return isMet(item.condition)
@@ -226,17 +243,22 @@ function isConditionMet(item) {
 
 /**
  * A script's header items as `components`, the items with a `component` the
- * header draws, and `buttons`, the buttons and menus CustomActions takes.
+ * header draws; `primary`, the buttons with `primary: true`, the record's main
+ * action, drawn solid after Save; and `buttons`, the buttons and menus
+ * CustomActions takes.
  */
 export function splitHeaderItems(items = []) {
   const components = []
+  const primary = []
   const buttons = []
   // a script may leave `false` or `null` in its lists, as `cond && action`
   for (const item of items.filter(Boolean)) {
-    if (!item.component) buttons.push(item)
-    else components.push({ ...item, component: rawComponent(item.component) })
+    if (item.component) {
+      components.push({ ...item, component: rawComponent(item.component) })
+    } else if (item.primary) primary.push(item)
+    else buttons.push(item)
   }
-  return { components, buttons }
+  return { components, primary, buttons }
 }
 
 /** The shared List's columns, with the row actions column last when there are any. */
@@ -259,20 +281,44 @@ export function getRowActionOptions(rowActions = [], row) {
     }))
 }
 
-/** The script's override for a column's cells: `{ fieldname, format, component }`. */
+/** The script's override for a column's cells: `{ fieldname, format, badge, icon, component }`. */
 export function getColumnOverride(columns = [], fieldname) {
   const column = columns.find((c) => c?.fieldname === fieldname)
-  return column?.format || column?.component ? column : null
+  return column?.format || column?.component || column?.badge || column?.icon
+    ? column
+    : null
 }
 
-/** What an overridden cell shows as text; a format that throws shows the raw value. */
+/** What an overridden cell shows as text; a format that throws, or none, shows the raw value. */
 export function formatCell(column, row) {
   const value = row[column.fieldname]
+  if (typeof column.format !== 'function') return value
   try {
     return column.format(value, row)
   } catch (error) {
     console.error(`CRM Script: format of "${column.fieldname}" failed`, error)
     return value
+  }
+}
+
+/**
+ * A cell's `badge` colour (frappe-ui's Badge theme) or `icon` class: a map by
+ * value, a string, or a function of `(value, row)`; null when there is none
+ * or it throws.
+ */
+export function getCellProperty(column, property, row) {
+  const setting = column[property]
+  const value = row[column.fieldname]
+  try {
+    if (typeof setting === 'function') return setting(value, row) || null
+    if (setting && typeof setting === 'object') return setting[value] || null
+    return setting || null
+  } catch (error) {
+    console.error(
+      `CRM Script: ${property} of "${column.fieldname}" failed`,
+      error,
+    )
+    return null
   }
 }
 

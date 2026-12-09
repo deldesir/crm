@@ -148,6 +148,7 @@ permission_query_conditions = {
 	"CRM Enrichment Run": "crm.domain_enrichment.doctype.crm_enrichment_run.crm_enrichment_run.get_permission_query_conditions",
 	"Data Import": "crm.permissions.data_import.get_permission_query_conditions",
 	"CRM Booking": "crm.fcrm.doctype.crm_booking.crm_booking.get_permission_query_conditions",
+	"Automation Run": "crm.permissions.automation_flow.get_run_permission_query_conditions",
 }
 
 has_permission = {
@@ -159,6 +160,7 @@ has_permission = {
 	"Data Import": "crm.permissions.data_import.has_permission",
 	"CRM Booking": "crm.fcrm.doctype.crm_booking.crm_booking.has_permission",
 	"CRM Booking Page": "crm.fcrm.doctype.crm_booking_page.crm_booking_page.has_permission",
+	"Automation Run": "crm.permissions.automation_flow.has_run_permission",
 }
 
 # Automation Engine
@@ -262,6 +264,9 @@ if int(frappe.__version__.split(".")[0]) < 16:
 # Hook on document methods and events
 
 doc_events = {
+	"Automation Flow": {
+		"validate": ["crm.permissions.automation_flow.require_author_limits"],
+	},
 	"DocType": {
 		"on_update": ["crm.api.generic_pages.clear_doctype_slugs"],
 		"after_rename": ["crm.api.generic_pages.clear_doctype_slugs", "crm.search_sqlite.on_doctype_change"],
@@ -295,9 +300,6 @@ doc_events = {
 	"Comment": {
 		"after_insert": ["crm.utils.on_comment_insert"],
 		"on_update": ["crm.api.comment.on_update"],
-	},
-	"WA Account": {
-		"validate": ["crm.api.whatsapp.validate_account"],
 	},
 	"WA Message": {
 		"validate": ["crm.api.whatsapp.validate"],
@@ -385,6 +387,7 @@ scheduler_events = {
 		"crm.api.event.trigger_hourly_event_notifications",
 		"crm.automation.events.emit_overdue_tasks",
 		"crm.api.digest.send_morning_digests",
+		"crm.integrations.trial_feedback.retry_pending_feedback",
 	],
 	"daily": [
 		"crm.api.event.trigger_daily_event_notifications",
@@ -411,6 +414,8 @@ scheduler_events = {
 # -------
 
 before_tests = "crm.tests.before_tests"
+# CRM tests still find users by email; Frappe 17 gives new users random IDs
+email_as_user_id_in_tests = True
 
 # Overriding Methods
 # ------------------------------

@@ -45,6 +45,16 @@ vi.mock('@/components/EnrichFromWebsite.vue', () => ({ default: {} }))
 vi.mock('@/stores/statuses', () => ({ statusesStore: () => ({}) }))
 vi.mock('@/components/Modals/DealModal.vue', () => ({ default: {} }))
 vi.mock('@/components/Modals/ContactModal.vue', () => ({ default: {} }))
+// CRM Lead's record.js draws these; their imports are too slow for a test's 5s
+vi.mock('@/components/Modals/ConvertToDealModal.vue', () => ({ default: {} }))
+vi.mock('@/components/Activities/EventsTab.vue', () => ({ default: {} }))
+vi.mock('@/components/FollowUp/FollowUpQuickAction.vue', () => ({
+  default: {},
+}))
+vi.mock('@/components/FollowUp/NextStepGlance.vue', () => ({ default: {} }))
+vi.mock('@/components/FollowUp/NextStepSection.vue', () => ({ default: {} }))
+vi.mock('@/components/FollowUp/followUpSheet', () => ({}))
+vi.mock('@/composables/lostReason', () => ({}))
 
 const documents = {
   'CRM Deal': {
@@ -86,6 +96,7 @@ const documents = {
 
 const { useDocument } = await import('@/data/document')
 const { useListScript } = await import('@/data/listScript')
+const { getHeaderItems } = await import('@/data/scriptSettings')
 
 const DOCTYPE_FOLDER = path.resolve(
   import.meta.dirname,
@@ -149,7 +160,7 @@ function classNames(record) {
   return Object.values(record.getControllers()).map((c) => c._className)
 }
 
-// as Grid.vue deletes rows: it clears its selection before the hook runs
+// as a grid deletes rows: its selection may be cleared before the hook runs
 async function deleteRows(record, table, names) {
   const { doc } = record.document
   const selected = new Set(names)
@@ -302,7 +313,7 @@ describe('standard CRM Form Script rows', () => {
     })
     const deal = await openRecord('CRM Deal', 'D-quote')
     await vi.waitFor(() =>
-      expect(deal.document.actions.map((a) => a.label)).toContain(
+      expect(getHeaderItems(deal.document).map((a) => a.label)).toContain(
         'Create Quotation',
       ),
     )
